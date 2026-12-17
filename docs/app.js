@@ -1,30 +1,15 @@
-// 菜價記錄：畫面互動
+// 菜價記錄：記錄頁、設定頁、同步狀態與啟動
 (function () {
   'use strict';
   const S = window.VegStore;
+  const U = window.VegUI;
   const $ = function (id) { return document.getElementById(id); };
-  const OTHER = '__other__';
+  const el = U.el;
+  const money = U.money;
 
   let selected = null; // { item, unit, other }
   let lastStatus = null;
-
-  // ---------- 小工具 ----------
-
-  function money(n) {
-    return '$' + (Math.round(n * 100) / 100).toString();
-  }
-
-  function shortDate(d) {
-    const p = String(d).split('-');
-    return p.length === 3 ? Number(p[1]) + '/' + Number(p[2]) : d;
-  }
-
-  function el(tag, cls, text) {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined) e.textContent = text;
-    return e;
-  }
+  let dateTouched = false; // 使用者自己改過日期就不自動換
 
   function toast(msg) {
     const t = $('toast');
@@ -34,29 +19,56 @@
     toast.timer = setTimeout(function () { t.hidden = true; }, 2200);
   }
 
-  // 跟上次比：回傳 { text, cls }
-  function compare(price, unit, last) {
-    if (!last) return { text: '第一次記', cls: '' };
-    if ((last.unit || '') !== (unit || '')) return { text: '上次單位是「' + last.unit + '」，不比較', cls: '' };
-    const d = Math.round((price - last.price) * 100) / 100;
-    if (d > 0) return { text: '比上次貴 ' + money(d) + ' ↑', cls: 'up' };
-    if (d < 0) return { text: '比上次便宜 ' + money(-d) + ' ↓', cls: 'down' };
-    return { text: '跟上次一樣', cls: '' };
+  // ---------- 店家 ----------
+
+  function renderStores() {
+    const box = $('storeChips');
+    box.textContent = '';
+    const cur = S.currentStore();
+    const list = S.stores().slice();
+    if (!list.some(function (s) { return s.name === cur; })) list.push({ name: cur });
+    list.forEach(function (s) {
+      const b = el('button', 'store-chip' + (s.name === cur ? ' active' : ''), U.storeLabel(s.name));
+      b.type = 'button';
+      b.addEventListener('click', function () { pickStore(s.name); });
+      box.appendChild(b);
+    });
+    const add = el('button', 'store-chip add', '＋ 店家');
+    add.type = 'button';
+    add.addEventListener('click', addStore);
+    box.appendChild(add);
   }
 
-  // ---------- 記錄頁 ----------
+  function pickStore(name) {
+    S.setCurrentStore(name);
+    renderStores();
+    renderChips();
+    if (selected) refreshEditor();
+  }
+
+  function addStore() {
+    const name = (window.prompt('店家名稱（要長期使用請也加到試算表「店家設定」）') || '').trim();
+    if (!name) return;
+    if (name.length > 20) { toast('店家名稱最多 20 個字'); return; }
+    S.addLocalStore(name);
+    pickStore(name);
+  }
+
+  // ---------- 菜名按鈕與輸入 ----------
 
   function renderChips() {
     const box = $('chips');
     box.textContent = '';
-    const draftItems = new Set(S.draft().map(function (d) { return d.item; }));
+    const store = S.currentStore();
+    const draftItems = new Set(S.draft().filter(function (d) { return (d.store || '') === store; })
+      .map(function (d) { return d.item; }));
     S.menu().forEach(function (m) {
       const b = el('button', 'chip');
       b.type = 'button';
       if (draftItems.has(m.name)) b.classList.add('done');
       if (selected && !selected.other && selected.item === m.name) b.classList.add('active');
       b.appendChild(el('span', 'chip-name', m.name));
-      const last = S.lastRecord(m.name);
+      const last = S.lastRecord(m.name, store);
       b.appendChild(el('span', 'chip-sub', last ? money(last.price) + '/' + (last.unit || '') : m.unit));
       b.addEventListener('click', function () { openEditor({ item: m.name, unit: m.unit, other: false }); });
       box.appendChild(b);
@@ -99,19 +111,26 @@
   function refreshEditor() {
     const cur = currentItem();
     if (!cur) return;
-    $('editorTitle').textContent = selected.other ? '其他' : cur.item;
+    const store = S.currentStore();
+    $('editorTitle').textContent = (selected.other ? '其他' : cur.item) + '・' + U.storeLabel(store);
     $('unitLabel').textContent = cur.unit ? '／' + cur.unit : '';
-    const last = cur.item ? S.lastRecord(cur.item) : null;
+    const last = cur.item ? S.lastRecord(cur.item, store) : null;
     $('lastInfo').textContent = last
-      ? '上次 ' + shortDate(last.date) + '：' + money(last.price) + '／' + (last.unit || '')
-      : (cur.item ? '還沒記過' : '');
+      ? '這間上次 ' + U.shortDate(last.date) + '：' + money(last.price) + '／' + (last.unit || '')
+      : (cur.item ? '這間店還沒記過' : '');
+    const others = cur.item ? S.otherStoresLatest(cur.item, store).slice(0, 3) : [];
+    $('otherInfo').textContent = others.length
+      ? '其他店：' + others.map(function (r) {
+        return U.storeLabel(r.store) + ' ' + U.shortDate(r.date) + ' ' + money(r.price) + '／' + (r.unit || '');
+      }).join('、')
+      : '';
     const v = $('priceInput').value;
     if (v === '' || !cur.item) {
       $('diffInfo').textContent = '';
       $('diffInfo').className = 'diff';
       return;
     }
-    const c = compare(Number(v), cur.unit, last);
+    const c = U.compare(Number(v), cur.unit, last);
     $('diffInfo').textContent = c.text;
     $('diffInfo').className = 'diff ' + c.cls;
   }
@@ -122,7 +141,9 @@
     const raw = $('priceInput').value;
     const price = Number(raw);
     if (raw === '' || !isFinite(price) || price < 0) { toast('請輸入價格'); return; }
-    const list = S.draft().filter(function (d) { return d.item !== cur.item; });
+    const store = S.currentStore();
+    // 同一間店同一樣菜只留最後一次輸入
+    const list = S.draft().filter(function (d) { return !(d.item === cur.item && (d.store || '') === store); });
     list.push({
       id: S.newId(),
       date: $('dateInput').value || S.todayTaipei(),
@@ -131,6 +152,7 @@
       price: Math.round(price * 100) / 100,
       bought: $('boughtInput').checked,
       note: $('noteInput').value.trim(),
+      store: store,
       createdAt: new Date().toISOString()
     });
     S.saveDraft(list);
@@ -148,9 +170,8 @@
       main.appendChild(el('span', 'draft-name', d.item));
       main.appendChild(el('span', 'draft-price', money(d.price) + (d.unit ? '／' + d.unit : '')));
       li.appendChild(main);
-      const c = compare(d.price, d.unit, S.lastRecord(d.item));
-      const sub = el('div', 'draft-sub ' + c.cls, c.text + (d.bought ? '' : '・沒買'));
-      li.appendChild(sub);
+      const c = U.compare(d.price, d.unit, S.lastRecord(d.item, d.store || ''));
+      li.appendChild(el('div', 'draft-sub ' + c.cls, U.storeLabel(d.store) + '・' + c.text + (d.bought ? '' : '・沒買')));
       const x = el('button', 'remove', '×');
       x.type = 'button';
       x.setAttribute('aria-label', '移除' + d.item);
@@ -177,56 +198,9 @@
     runSync();
   }
 
-  let dateTouched = false; // 使用者自己改過日期就不自動換
-
   function refreshDateHint() {
     if (!dateTouched) $('dateInput').value = S.todayTaipei();
     $('dateHint').hidden = $('dateInput').value === S.todayTaipei();
-  }
-
-  // ---------- 歷史頁 ----------
-
-  function renderHistory() {
-    const box = $('historyList');
-    box.textContent = '';
-    const order = S.menu().map(function (m) { return m.name; });
-    const items = Array.from(new Set(S.records().map(function (r) { return r.item; })));
-    items.sort(function (a, b) {
-      const ia = order.indexOf(a); const ib = order.indexOf(b);
-      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.localeCompare(b, 'zh-Hant');
-    });
-    items.forEach(function (item) {
-      const hist = S.historyOf(item);
-      const card = el('details', 'card hist');
-      const sum = el('summary');
-      sum.appendChild(el('span', 'hist-name', item));
-      const latest = hist[0];
-      const c = compare(latest.price, latest.unit, hist[1]);
-      sum.appendChild(el('span', 'hist-latest', money(latest.price) + '／' + (latest.unit || '') + '　' + shortDate(latest.date)));
-      sum.appendChild(el('span', 'hist-diff ' + c.cls, hist[1] ? c.text : ''));
-      card.appendChild(sum);
-      const ul = el('ul', 'hist-rows');
-      hist.slice(0, 30).forEach(function (r, i) {
-        const li = el('li');
-        li.appendChild(el('span', '', shortDate(r.date)));
-        li.appendChild(el('span', '', money(r.price) + '／' + (r.unit || '')));
-        const cc = compare(r.price, r.unit, hist[i + 1]);
-        li.appendChild(el('span', 'small ' + cc.cls, hist[i + 1] ? cc.text.replace('比上次', '') : ''));
-        const tags = (r.bought ? '' : '沒買 ') + (r.rejected ? '被退回' : (r.synced ? '' : '未上傳'));
-        li.appendChild(el('span', 'tag', tags.trim()));
-        ul.appendChild(li);
-      });
-      card.appendChild(ul);
-      box.appendChild(card);
-    });
-    $('historyEmpty').hidden = items.length > 0;
-
-    const rej = S.rejectedRecords();
-    const rb = $('rejectedBox');
-    rb.hidden = rej.length === 0;
-    rb.textContent = rej.length
-      ? '有 ' + rej.length + ' 筆被雲端退回（' + rej.map(function (r) { return r.item + '：' + r.rejected; }).join('、') + '）'
-      : '';
   }
 
   // ---------- 同步狀態 ----------
@@ -250,7 +224,7 @@
     if (r.status !== 'nothing') lastStatus = r.status;
     if (r.status === 'done') lastStatus = null;
     renderBadge();
-    renderHistory();
+    window.VegHistory.render();
     return r;
   }
 
@@ -280,8 +254,9 @@
     try {
       const added = await S.download();
       toast('下載完成，新增 ' + added + ' 筆');
+      renderStores();
       renderChips();
-      renderHistory();
+      window.VegHistory.render();
       renderBadge();
     } catch (e) {
       toast(e && e.message === 'auth' ? '通行碼錯誤' : '下載失敗，請確認有網路');
@@ -302,7 +277,7 @@
   function showView(name) {
     document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.dataset.view === name); });
     ['record', 'history', 'settings'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
-    if (name === 'history') renderHistory();
+    if (name === 'history') window.VegHistory.render();
     if (name === 'settings') $('passStatus').textContent = S.hash() ? '已驗證 ✓（要換通行碼再輸入一次）' : '';
   }
 
@@ -334,6 +309,7 @@
     });
     setInterval(function () { if (S.pending().length) runSync(); }, 60000);
 
+    renderStores();
     renderDraft();
     refreshDateHint();
     runSync();

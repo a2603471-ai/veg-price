@@ -7,9 +7,12 @@
     records: 'veg.records.v1',
     menu: 'veg.menu.v1',
     hash: 'veg.hash.v1',
-    draft: 'veg.draft.v1'
+    draft: 'veg.draft.v1',
+    stores: 'veg.stores.v1',
+    store: 'veg.store.v1'
   };
   const BATCH = 50;
+  const DEFAULT_STORES = [{ name: '蔬果行' }];
   const DEFAULT_MENU = [
     { name: '高麗菜', unit: '斤' }, { name: '青江菜', unit: '把' }, { name: '小白菜', unit: '把' },
     { name: '地瓜葉', unit: '把' }, { name: '空心菜', unit: '把' }, { name: '番茄', unit: '斤' },
@@ -51,15 +54,28 @@
 
   function sortKey(r) { return r.date + '|' + (r.createdAt || ''); }
 
-  // 某樣菜最近一筆紀錄（不含 excludeIds 裡的）
-  function lastRecord(item, excludeIds) {
-    const skip = new Set(excludeIds || []);
+  function storeOf(r) { return r.store || ''; }
+
+  // 某樣菜在某間店最近一筆紀錄；store 不給＝不分店
+  function lastRecord(item, store) {
     let best = null;
     records().forEach(function (r) {
-      if (r.item !== item || skip.has(r.id)) return;
+      if (r.item !== item) return;
+      if (store !== undefined && storeOf(r) !== store) return;
       if (!best || sortKey(r) > sortKey(best)) best = r;
     });
     return best;
+  }
+
+  // 同一樣菜在「其他店」各自最近一筆，日期新的在前
+  function otherStoresLatest(item, store) {
+    const byStore = new Map();
+    records().forEach(function (r) {
+      if (r.item !== item || storeOf(r) === store) return;
+      const cur = byStore.get(storeOf(r));
+      if (!cur || sortKey(r) > sortKey(cur)) byStore.set(storeOf(r), r);
+    });
+    return Array.from(byStore.values()).sort(function (a, b) { return sortKey(b) < sortKey(a) ? -1 : 1; });
   }
 
   function historyOf(item) {
@@ -74,7 +90,7 @@
     entries.forEach(function (e) {
       all.push({
         id: e.id, date: e.date, item: e.item, price: e.price, unit: e.unit,
-        bought: e.bought, note: e.note || '', createdAt: e.createdAt, synced: false
+        bought: e.bought, note: e.note || '', store: e.store || '', createdAt: e.createdAt, synced: false
       });
     });
     save(KEYS.records, all);
@@ -101,14 +117,14 @@
   }
 
   // 從雲端下載的紀錄併進手機（換手機或清過資料時用）
+  // 雲端已有的紀錄以雲端為準（例如在試算表補了店家），手機這筆整筆換成雲端版本
   function mergeRemote(remote) {
     const all = records();
     const byId = new Map(all.map(function (r, i) { return [r.id, i]; }));
     let added = 0;
     (remote || []).forEach(function (r) {
       if (byId.has(r.id)) {
-        all[byId.get(r.id)].synced = true;
-        delete all[byId.get(r.id)].rejected;
+        all[byId.get(r.id)] = Object.assign({}, r, { synced: true });
       } else {
         all.push(Object.assign({}, r, { synced: true }));
         added += 1;
@@ -132,6 +148,33 @@
 
   function saveMenu(list) {
     if (Array.isArray(list) && list.length) save(KEYS.menu, list);
+  }
+
+  function stores() {
+    const s = load(KEYS.stores, null);
+    return Array.isArray(s) && s.length ? s : DEFAULT_STORES.slice();
+  }
+
+  // 只有後端真的回傳店家清單時才更新（舊版後端沒有這個欄位）
+  function saveStores(list) {
+    if (Array.isArray(list) && list.length) save(KEYS.stores, list);
+  }
+
+  // 目前選的店；沒選過就用清單第一間
+  function currentStore() {
+    const s = load(KEYS.store, null);
+    return typeof s === 'string' ? s : stores()[0].name;
+  }
+
+  function setCurrentStore(name) { save(KEYS.store, name); }
+
+  // 臨時新增的店（還沒寫進試算表「店家設定」）先加在手機的清單
+  function addLocalStore(name) {
+    const list = stores();
+    if (!list.some(function (s) { return s.name === name; })) {
+      list.push({ name: name });
+      save(KEYS.stores, list);
+    }
   }
 
   function hash() { return load(KEYS.hash, ''); }
@@ -162,6 +205,7 @@
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'server');
     saveMenu(data.menu);
+    saveStores(data.stores);
     return mergeRemote(data.records);
   }
 
@@ -184,7 +228,7 @@
       const entries = list.slice(i, i + BATCH).map(function (r) {
         return {
           id: r.id, date: r.date, item: r.item, price: r.price, unit: r.unit,
-          bought: r.bought, note: r.note, createdAt: r.createdAt
+          bought: r.bought, note: r.note, store: r.store || '', createdAt: r.createdAt
         };
       });
       let data;
@@ -213,7 +257,13 @@
     sha256Hex: sha256Hex,
     records: records,
     lastRecord: lastRecord,
+    otherStoresLatest: otherStoresLatest,
     historyOf: historyOf,
+    stores: stores,
+    saveStores: saveStores,
+    currentStore: currentStore,
+    setCurrentStore: setCurrentStore,
+    addLocalStore: addLocalStore,
     commitDraft: commitDraft,
     pending: pending,
     rejectedRecords: rejectedRecords,

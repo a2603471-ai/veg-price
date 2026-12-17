@@ -78,6 +78,28 @@ main { padding: 12px 12px calc(env(safe-area-inset-bottom) + 24px); max-width: 5
 .date-row input { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: #fff; }
 .date-hint { color: var(--warn); font-size: 13px; font-weight: 600; }
 
+/* 店家：一排可左右滑的按鈕 */
+.store-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  margin-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.store-row::-webkit-scrollbar { display: none; }
+.store-chip {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 15px;
+}
+.store-chip.active { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+.store-chip.add { border-style: dashed; color: var(--green); }
+
 .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
 .chip {
   border: 1px solid var(--line);
@@ -176,13 +198,15 @@ input:focus { outline: 2px solid var(--green); outline-offset: 0; }
 .hist-rows { list-style: none; padding: 0; margin: 10px 0 0; }
 .hist-rows li {
   display: grid;
-  grid-template-columns: 52px 1fr auto auto;
+  grid-template-columns: 40px minmax(0, 1fr) auto auto auto;
+  align-items: baseline;
   gap: 8px;
   padding: 6px 0;
   border-top: 1px solid var(--line);
   font-size: 14px;
 }
 .tag { font-size: 12px; color: var(--warn); }
+.hist-store { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .toast {
   position: fixed;

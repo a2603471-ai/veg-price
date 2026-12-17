@@ -66,11 +66,74 @@ function loadStore(gas, opts) {
 
 (async function main() {
   // ---------- 後端 ----------
-  await test('setupSheets 建出兩個分頁＋預設菜單，重跑不重複', () => {
+  await test('setupSheets 建出三個分頁＋預設菜單與店家，重跑不重複', () => {
     const g = ready();
     g.sandbox.setupSheets();
     eq(g.sheets.get('紀錄').data[0][0], '編號');
+    eq(g.sheets.get('紀錄').data[0][9], '店家');
     eq(g.sheets.get('菜單設定').getLastRow(), 13, '菜單列數');
+    eq(g.sheets.get('店家設定').getLastRow(), 2, '店家列數');
+  });
+
+  await test('舊表升級：只有 9 欄標題＋舊資料，重跑 setupSheets 補上「店家」、舊資料不動', () => {
+    const g = createGas({ quiet: true });
+    const old = g.sandbox.SpreadsheetApp.getActiveSpreadsheet().insertSheet('紀錄');
+    const head = ['編號', '日期', '菜名', '價格', '單位', '有買', '備註', '記錄時間', '上傳時間'];
+    old.getRange(1, 1, 1, 9).setValues([head]);
+    old.textCols.add(2);
+    old.getRange(2, 1, 1, 9).setValues([['aaaaaaaa-0001', '2026-12-17', '高麗菜', 35, '斤', '是', '', 'x', 'y']]);
+    g.sandbox.setupSheets();
+    eq(old.data[0][9], '店家');
+    eq(old.data[1].slice(0, 9), ['aaaaaaaa-0001', '2026-12-17', '高麗菜', 35, '斤', '是', '', 'x', 'y']);
+    const rec = g.get({ action: 'data', h: g.hashOf(PASS) }).records[0];
+    eq([rec.item, rec.store], ['高麗菜', '']);
+  });
+
+  await test('自動升級：舊表不用跑 setupSheets，第一次上傳就補欄、建店家分頁，之後不再重跑', () => {
+    const g = createGas({ quiet: true });
+    const ss = g.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    const old = ss.insertSheet('紀錄');
+    old.getRange(1, 1, 1, 9).setValues([['編號', '日期', '菜名', '價格', '單位', '有買', '備註', '記錄時間', '上傳時間']]);
+    old.textCols.add(2);
+    old.getRange(2, 1, 1, 9).setValues([['aaaaaaaa-0009', '2026-12-17', '番茄', 60, '斤', '是', '', 'x', 'y']]);
+    ss.insertSheet('菜單設定').getRange(1, 1, 2, 4).setValues([['菜名', '單位', '排序', '啟用'], ['番茄', '斤', 1, '是']]);
+    const r = g.post({ h: g.hashOf(PASS), entries: [entry({ store: '全聯' })] });
+    eq(r.saved, ['aaaaaaaa-0001']);
+    eq(old.data[0][9], '店家');
+    eq(old.data[1].slice(0, 4), ['aaaaaaaa-0009', '2026-12-17', '番茄', 60], '舊資料不動');
+    eq(old.data[2][9], '全聯');
+    eq(g.props.VEG_SCHEMA, '2');
+    eq(g.sheets.get('菜單設定').getLastRow(), 2, '已有的菜單不覆蓋');
+    g.sheets.delete('店家設定');
+    g.post({ h: g.hashOf(PASS), entries: [entry({ id: 'aaaaaaaa-0002' })] });
+    ok(!g.sheets.has('店家設定'), '升級過就不再重跑');
+  });
+
+  await test('自動升級：通行碼錯的請求不會動到試算表', () => {
+    const g = createGas({ quiet: true });
+    g.post({ h: g.hashOf('wrong-pass'), entries: [entry()] });
+    g.get({ action: 'data', h: g.hashOf('wrong-pass') });
+    eq(g.sheets.size, 0);
+  });
+
+  await test('寫入店家；店家太長退回；auth 帶版本 2', () => {
+    const g = ready();
+    const r = g.post({
+      h: g.hashOf(PASS),
+      entries: [entry({ store: '全聯' }), entry({ id: 'aaaaaaaa-0002', store: '一二三四五六七八九十一二三四五六七八九十一' })]
+    });
+    eq(r.saved, ['aaaaaaaa-0001']);
+    eq(r.rejected.length, 1);
+    eq(g.sheets.get('紀錄').data[1][9], '全聯');
+    eq(g.get({ action: 'auth', h: 'x' }).version, 2);
+    eq(g.get({ action: 'data', h: g.hashOf(PASS) }).records[0].store, '全聯');
+  });
+
+  await test('店家清單：停用的不回、依排序', () => {
+    const g = ready();
+    const s = g.sheets.get('店家設定');
+    s.getRange(3, 1, 2, 3).setValues([['全聯', 0, '是'], ['關掉的店', 2, '否']]);
+    eq(g.get({ action: 'data', h: g.hashOf(PASS) }).stores, [{ name: '全聯' }, { name: '蔬果行' }]);
   });
 
   await test('沒設通行碼：一律擋下', () => {
@@ -297,6 +360,64 @@ function loadStore(gas, opts) {
     S.commitDraft([entry()]);
     await Promise.all([S.sync(), S.sync()]);
     eq(net.calls, 1);
+  });
+
+  await test('分店比較：上次價格只看同一間店，其他店各取最新', async () => {
+    const g = ready();
+    const { S } = loadStore(g);
+    S.commitDraft([
+      entry({ id: 'eeeeeeee-0001', date: '2026-12-10', price: 35, store: '蔬果行' }),
+      entry({ id: 'eeeeeeee-0002', date: '2026-12-15', price: 42, store: '全聯' }),
+      entry({ id: 'eeeeeeee-0003', date: '2026-12-12', price: 40, store: '全聯' }),
+      entry({ id: 'eeeeeeee-0004', date: '2026-12-01', price: 30 })
+    ]);
+    eq(S.lastRecord('高麗菜', '蔬果行').price, 35);
+    eq(S.lastRecord('高麗菜', '全聯').price, 42);
+    eq(S.lastRecord('高麗菜', '').price, 30, '沒店家的舊資料自成一組');
+    eq(S.lastRecord('高麗菜').price, 42, '不給店家＝不分店');
+    eq(S.otherStoresLatest('高麗菜', '蔬果行').map((r) => r.store + r.price), ['全聯42', '30']);
+  });
+
+  await test('店家：預設蔬果行、記住選擇、手機臨時新增不重複', async () => {
+    const g = ready();
+    const { S } = loadStore(g);
+    eq(S.currentStore(), '蔬果行');
+    S.addLocalStore('市場');
+    S.addLocalStore('市場');
+    S.setCurrentStore('市場');
+    eq(S.stores().map((s) => s.name), ['蔬果行', '市場']);
+    eq(S.currentStore(), '市場');
+  });
+
+  await test('上傳帶店家；下載更新店家清單', async () => {
+    const g = ready();
+    g.sheets.get('店家設定').getRange(3, 1, 1, 3).setValues([['全聯', 2, '是']]);
+    const { S } = await withHash(g);
+    S.commitDraft([entry({ store: '全聯' })]);
+    eq((await S.sync()).status, 'done');
+    eq(g.sheets.get('紀錄').data[1][9], '全聯');
+    await S.download();
+    eq(S.stores().map((s) => s.name), ['蔬果行', '全聯']);
+  });
+
+  await test('在試算表補店家後，下載會更新手機上的舊紀錄', async () => {
+    const g = ready();
+    const { S } = await withHash(g);
+    S.commitDraft([entry()]);
+    await S.sync();
+    eq(S.records()[0].store, '');
+    g.sheets.get('紀錄').getRange(2, 10, 1, 1).setValues([['蔬果行']]);
+    eq(await S.download(), 0);
+    eq([S.records().length, S.records()[0].store, S.records()[0].synced], [1, '蔬果行', true]);
+  });
+
+  await test('舊版後端沒回店家清單時，不會清掉手機的店家', async () => {
+    const g = ready();
+    const { S } = loadStore(g);
+    S.addLocalStore('市場');
+    S.saveStores(undefined);
+    S.saveStores([]);
+    eq(S.stores().map((s) => s.name), ['蔬果行', '市場']);
   });
 
   console.log('通過 ' + passed + ' 項，失敗 ' + failures.length + ' 項');

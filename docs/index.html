@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="style.css?v=1">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <header class="top">
@@ -30,6 +30,8 @@
   <main>
     <!-- 記錄 -->
     <section id="view-record" class="view">
+      <div id="storeChips" class="store-row" aria-label="店家"></div>
+
       <label class="date-row">
         日期
         <input type="date" id="dateInput">
@@ -48,6 +50,7 @@
           <input type="text" id="otherUnit" maxlength="10" placeholder="單位（斤／把／顆）">
         </div>
         <p id="lastInfo" class="muted"></p>
+        <p id="otherInfo" class="muted small"></p>
         <div class="price-row">
           <span class="dollar">$</span>
           <input type="number" id="priceInput" inputmode="decimal" min="0" step="0.5" placeholder="價格">
@@ -88,7 +91,7 @@
         <p id="syncInfo" class="muted"></p>
         <button type="button" id="syncBtn" class="btn">立即上傳</button>
         <button type="button" id="downloadBtn" class="btn">從雲端下載紀錄與菜單</button>
-        <p class="muted small">換手機或清過瀏覽器資料時，按「下載」把雲端的紀錄抓回來。菜單要改請改試算表的「菜單設定」分頁，再按這顆。</p>
+        <p class="muted small">換手機或清過瀏覽器資料時，按「下載」把雲端的紀錄抓回來。菜單、店家要改請改試算表的「菜單設定」「店家設定」分頁，再按這顆。</p>
       </div>
       <p class="muted small center" id="versionText"></p>
     </section>
@@ -96,8 +99,10 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="config.js?v=1"></script>
-  <script src="store.js?v=1"></script>
-  <script src="app.js?v=1"></script>
+  <script src="config.js?v=2"></script>
+  <script src="store.js?v=2"></script>
+  <script src="ui.js?v=2"></script>
+  <script src="history.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

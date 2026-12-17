@@ -1,13 +1,15 @@
 // 離線快取：網頁檔案存在手機裡，沒網路也能打開。
 // 改版時把 CACHE 的版本號 +1，手機下次打開會在背景換新，再下一次打開就是新版。
-const CACHE = 'veg-v1';
+const CACHE = 'veg-v2';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=1',
-  './config.js?v=1',
-  './store.js?v=1',
-  './app.js?v=1',
+  './style.css?v=2',
+  './config.js?v=2',
+  './store.js?v=2',
+  './ui.js?v=2',
+  './history.js?v=2',
+  './app.js?v=2',
   './manifest.webmanifest',
   './icon.svg',
   './icon-180.png',
