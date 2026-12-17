@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#2f6b3a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="菜價">
+  <title>菜價記錄</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header class="top">
+    <div class="top-row">
+      <h1>🥬 菜價記錄</h1>
+      <button type="button" id="syncBadge" class="badge">…</button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab active" data-view="record">記錄</button>
+      <button type="button" class="tab" data-view="history">歷史</button>
+      <button type="button" class="tab" data-view="settings">設定</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 記錄 -->
+    <section id="view-record" class="view">
+      <label class="date-row">
+        日期
+        <input type="date" id="dateInput">
+        <span id="dateHint" class="date-hint" hidden>不是今天</span>
+      </label>
+
+      <div id="chips" class="chips"></div>
+
+      <div id="editor" class="card editor" hidden>
+        <div class="editor-head">
+          <strong id="editorTitle"></strong>
+          <button type="button" id="editorClose" class="link">取消</button>
+        </div>
+        <div id="otherFields" class="other-fields" hidden>
+          <input type="text" id="otherName" maxlength="20" placeholder="菜名">
+          <input type="text" id="otherUnit" maxlength="10" placeholder="單位（斤／把／顆）">
+        </div>
+        <p id="lastInfo" class="muted"></p>
+        <div class="price-row">
+          <span class="dollar">$</span>
+          <input type="number" id="priceInput" inputmode="decimal" min="0" step="0.5" placeholder="價格">
+          <span id="unitLabel" class="unit"></span>
+        </div>
+        <p id="diffInfo" class="diff"></p>
+        <label class="check"><input type="checkbox" id="boughtInput" checked> 有買</label>
+        <input type="text" id="noteInput" maxlength="100" placeholder="備註（可不填）">
+        <button type="button" id="addBtn" class="btn primary">加入本次</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><strong>本次</strong><span id="draftCount" class="muted"></span></div>
+        <ul id="draftList" class="draft-list"></ul>
+        <p id="draftEmpty" class="muted">點上面的菜名開始記</p>
+        <button type="button" id="saveBtn" class="btn primary" disabled>全部儲存</button>
+      </div>
+    </section>
+
+    <!-- 歷史 -->
+    <section id="view-history" class="view" hidden>
+      <div id="rejectedBox" class="card warn" hidden></div>
+      <div id="historyList"></div>
+      <p id="historyEmpty" class="muted">還沒有紀錄</p>
+    </section>
+
+    <!-- 設定 -->
+    <section id="view-settings" class="view" hidden>
+      <div class="card">
+        <strong>通行碼</strong>
+        <p class="muted">跟試算表 GAS 設定的通行碼一樣，每支手機輸入一次就好。</p>
+        <input type="password" id="passInput" autocomplete="off" placeholder="通行碼">
+        <button type="button" id="passBtn" class="btn primary">驗證並儲存</button>
+        <p id="passStatus" class="muted"></p>
+      </div>
+      <div class="card">
+        <strong>同步</strong>
+        <p id="syncInfo" class="muted"></p>
+        <button type="button" id="syncBtn" class="btn">立即上傳</button>
+        <button type="button" id="downloadBtn" class="btn">從雲端下載紀錄與菜單</button>
+        <p class="muted small">換手機或清過瀏覽器資料時，按「下載」把雲端的紀錄抓回來。菜單要改請改試算表的「菜單設定」分頁，再按這顆。</p>
+      </div>
+      <p class="muted small center" id="versionText"></p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="config.js?v=1"></script>
+  <script src="store.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
