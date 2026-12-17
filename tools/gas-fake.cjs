@@ -72,7 +72,12 @@ function createGas(options) {
   const sandbox = {
     console: opts.quiet ? { log() {}, error() {} } : console,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null) }) },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in props ? props[k] : null),
+        setProperty: (k, v) => { props[k] = String(v); }
+      })
+    },
     LockService: { getScriptLock: () => ({ tryLock: () => lockState.free, releaseLock() {} }) },
     ContentService: {
       MimeType: { JSON: 'application/json' },

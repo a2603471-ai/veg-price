@@ -17,6 +17,7 @@ const DEFAULT_MENU = [
 ];
 const DEFAULT_STORES = ['蔬果行'];
 const PASSCODE_PROP = 'VEG_PASSCODE';
+const SCHEMA_PROP = 'VEG_SCHEMA'; // 試算表結構升級到第幾版（自動升級用，不用手動改）
 const MAX_BATCH = 50;
 const MAX_RECORDS_RETURNED = 3000;
 const TIME_ZONE = 'Asia/Taipei';
@@ -30,6 +31,7 @@ function doGet(e) {
     if (p.action === 'data') {
       const auth = authStatus_(p.h);
       if (!auth.valid) return json_({ ok: false, error: auth.configured ? 'auth' : 'not_configured' });
+      ensureSchema_();
       return json_({ ok: true, version: API_VERSION, menu: readMenu_(), stores: readStores_(), records: readRecords_() });
     }
     return json_({ ok: false, error: 'bad_request' });
@@ -57,6 +59,7 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return json_({ ok: false, error: 'busy' });
   try {
+    ensureSchema_();
     return json_(Object.assign({ ok: true, version: API_VERSION }, saveEntries_(entries)));
   } catch (err) {
     console.error(err);
@@ -66,9 +69,26 @@ function doPost(e) {
   }
 }
 
-// ---------- 建表／升級：在編輯器手動執行（重跑安全，不會蓋掉已有資料） ----------
+// ---------- 建表／升級（重跑安全，不會蓋掉已有資料） ----------
 
+// 第一次建表時在編輯器手動執行；之後改版不用再跑，網頁第一次連進來會自動升級
 function setupSheets() {
+  migrateSheets_();
+  PropertiesService.getScriptProperties().setProperty(SCHEMA_PROP, String(API_VERSION));
+  const configured = authStatus_('').configured;
+  console.log('建表完成（版本 ' + API_VERSION + '）。通行碼' +
+    (configured ? '已設定' : '還沒設定（到專案設定 → 指令碼屬性新增 ' + PASSCODE_PROP + '，至少 8 個字）'));
+}
+
+// 結構還沒升級到這一版才跑；升級過就只多讀一次指令碼屬性
+function ensureSchema_() {
+  const props = PropertiesService.getScriptProperties();
+  if (Number(props.getProperty(SCHEMA_PROP)) >= API_VERSION) return;
+  migrateSheets_();
+  props.setProperty(SCHEMA_PROP, String(API_VERSION));
+}
+
+function migrateSheets_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let records = ss.getSheetByName(SHEET_RECORDS);
   if (!records) records = ss.insertSheet(SHEET_RECORDS);
@@ -103,10 +123,6 @@ function setupSheets() {
     stores.getRange(2, 1, rows.length, STORE_HEADERS.length).setValues(rows);
     stores.setFrozenRows(1);
   }
-
-  const configured = authStatus_('').configured;
-  console.log('建表完成（版本 ' + API_VERSION + '）。通行碼' +
-    (configured ? '已設定' : '還沒設定（到專案設定 → 指令碼屬性新增 ' + PASSCODE_PROP + '，至少 8 個字）'));
 }
 
 // ---------- 寫入 ----------
