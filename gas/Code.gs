@@ -2,15 +2,20 @@
 // 手機網頁（GitHub Pages）把紀錄送來這裡，檢查通行碼後寫進「紀錄」分頁。
 // 規則：只能新增，不能刪改舊資料；同一個編號送兩次只會記一筆。
 
+const API_VERSION = 2; // 2：加店家
 const SHEET_RECORDS = '紀錄';
 const SHEET_MENU = '菜單設定';
-const RECORD_HEADERS = ['編號', '日期', '菜名', '價格', '單位', '有買', '備註', '記錄時間', '上傳時間'];
+const SHEET_STORES = '店家設定';
+// 店家放最後一欄（J），舊資料的欄位位置不變
+const RECORD_HEADERS = ['編號', '日期', '菜名', '價格', '單位', '有買', '備註', '記錄時間', '上傳時間', '店家'];
 const MENU_HEADERS = ['菜名', '單位', '排序', '啟用'];
+const STORE_HEADERS = ['店家', '排序', '啟用'];
 const DEFAULT_MENU = [
   ['高麗菜', '斤'], ['青江菜', '把'], ['小白菜', '把'], ['地瓜葉', '把'],
   ['空心菜', '把'], ['番茄', '斤'], ['洋蔥', '斤'], ['紅蘿蔔', '斤'],
   ['馬鈴薯', '斤'], ['青椒', '斤'], ['小黃瓜', '斤'], ['香蕉', '斤']
 ];
+const DEFAULT_STORES = ['蔬果行'];
 const PASSCODE_PROP = 'VEG_PASSCODE';
 const MAX_BATCH = 50;
 const MAX_RECORDS_RETURNED = 3000;
@@ -21,11 +26,11 @@ const TIME_ZONE = 'Asia/Taipei';
 function doGet(e) {
   const p = (e && e.parameter) || {};
   try {
-    if (p.action === 'auth') return json_(Object.assign({ ok: true }, authStatus_(p.h)));
+    if (p.action === 'auth') return json_(Object.assign({ ok: true, version: API_VERSION }, authStatus_(p.h)));
     if (p.action === 'data') {
       const auth = authStatus_(p.h);
       if (!auth.valid) return json_({ ok: false, error: auth.configured ? 'auth' : 'not_configured' });
-      return json_({ ok: true, menu: readMenu_(), records: readRecords_() });
+      return json_({ ok: true, version: API_VERSION, menu: readMenu_(), stores: readStores_(), records: readRecords_() });
     }
     return json_({ ok: false, error: 'bad_request' });
   } catch (err) {
@@ -52,7 +57,7 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return json_({ ok: false, error: 'busy' });
   try {
-    return json_(Object.assign({ ok: true }, saveEntries_(entries)));
+    return json_(Object.assign({ ok: true, version: API_VERSION }, saveEntries_(entries)));
   } catch (err) {
     console.error(err);
     return json_({ ok: false, error: 'server' });
@@ -61,7 +66,7 @@ function doPost(e) {
   }
 }
 
-// ---------- 第一次使用：在編輯器手動執行一次 ----------
+// ---------- 建表／升級：在編輯器手動執行（重跑安全，不會蓋掉已有資料） ----------
 
 function setupSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -70,6 +75,12 @@ function setupSheets() {
   if (records.getLastRow() === 0) {
     records.getRange(1, 1, 1, RECORD_HEADERS.length).setValues([RECORD_HEADERS]);
     records.setFrozenRows(1);
+  } else {
+    // 舊表升級：只補上還沒有的欄位標題（例如第 10 欄「店家」）
+    const head = records.getRange(1, 1, 1, RECORD_HEADERS.length).getValues()[0];
+    RECORD_HEADERS.forEach(function (h, i) {
+      if (head[i] === '' || head[i] === null) records.getRange(1, i + 1, 1, 1).setValues([[h]]);
+    });
   }
   // 日期、記錄時間存成純文字，避免試算表自動轉成日期後時區跑掉
   records.getRange('B:B').setNumberFormat('@');
@@ -78,13 +89,24 @@ function setupSheets() {
   let menu = ss.getSheetByName(SHEET_MENU);
   if (!menu) menu = ss.insertSheet(SHEET_MENU);
   if (menu.getLastRow() === 0) {
-    const rows = DEFAULT_MENU.map((m, i) => [m[0], m[1], i + 1, '是']);
+    const rows = DEFAULT_MENU.map(function (m, i) { return [m[0], m[1], i + 1, '是']; });
     menu.getRange(1, 1, 1, MENU_HEADERS.length).setValues([MENU_HEADERS]);
     menu.getRange(2, 1, rows.length, MENU_HEADERS.length).setValues(rows);
     menu.setFrozenRows(1);
   }
+
+  let stores = ss.getSheetByName(SHEET_STORES);
+  if (!stores) stores = ss.insertSheet(SHEET_STORES);
+  if (stores.getLastRow() === 0) {
+    const rows = DEFAULT_STORES.map(function (s, i) { return [s, i + 1, '是']; });
+    stores.getRange(1, 1, 1, STORE_HEADERS.length).setValues([STORE_HEADERS]);
+    stores.getRange(2, 1, rows.length, STORE_HEADERS.length).setValues(rows);
+    stores.setFrozenRows(1);
+  }
+
   const configured = authStatus_('').configured;
-  console.log('建表完成。通行碼' + (configured ? '已設定' : '還沒設定（到專案設定 → 指令碼屬性新增 ' + PASSCODE_PROP + '，至少 8 個字）'));
+  console.log('建表完成（版本 ' + API_VERSION + '）。通行碼' +
+    (configured ? '已設定' : '還沒設定（到專案設定 → 指令碼屬性新增 ' + PASSCODE_PROP + '，至少 8 個字）'));
 }
 
 // ---------- 寫入 ----------
@@ -110,7 +132,7 @@ function saveEntries_(entries) {
       return;
     }
     existing.add(en.id);
-    rows.push([en.id, en.date, en.item, en.price, en.unit, en.bought ? '是' : '否', en.note, en.createdAt, now]);
+    rows.push([en.id, en.date, en.item, en.price, en.unit, en.bought ? '是' : '否', en.note, en.createdAt, now, en.store]);
     saved.push(en.id);
   });
 
@@ -136,6 +158,8 @@ function validateEntry_(raw) {
   if (unit.length > 10) return { ok: false, reason: '單位太長' };
   const note = String(raw.note || '').trim();
   if (note.length > 100) return { ok: false, reason: '備註太長' };
+  const store = String(raw.store || '').trim();
+  if (store.length > 20) return { ok: false, reason: '店家名稱太長' };
   const createdAt = String(raw.createdAt || '').slice(0, 40);
   return {
     ok: true,
@@ -147,6 +171,7 @@ function validateEntry_(raw) {
       unit: safeText_(unit),
       bought: raw.bought !== false,
       note: safeText_(note),
+      store: safeText_(store),
       createdAt: createdAt
     }
   };
@@ -181,28 +206,41 @@ function readRecords_() {
         unit: plainText_(r[4]),
         bought: r[5] !== '否',
         note: plainText_(r[6]),
-        createdAt: String(r[7] || '')
+        createdAt: String(r[7] || ''),
+        store: plainText_(r[9]).trim()
       };
     });
 }
 
 function readMenu_() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_MENU);
+  return readSettingRows_(SHEET_MENU, MENU_HEADERS.length, 2, 3).map(function (r) {
+    return { name: String(r[0]).trim(), unit: String(r[1] || '').trim() };
+  });
+}
+
+function readStores_() {
+  return readSettingRows_(SHEET_STORES, STORE_HEADERS.length, 1, 2).map(function (r) {
+    return { name: String(r[0]).trim() };
+  });
+}
+
+// 讀設定分頁：第 1 欄是名稱；orderCol／enabledCol 是「排序」「啟用」在第幾欄（從 0 算）
+function readSettingRows_(name, width, orderCol, enabledCol) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, MENU_HEADERS.length).getValues();
+  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
   return values
     .map(function (r, i) {
-      const order = Number(r[2]);
+      const order = Number(r[orderCol]);
       return {
-        name: String(r[0] || '').trim(),
-        unit: String(r[1] || '').trim(),
-        order: isFinite(order) && r[2] !== '' ? order : 1000 + i,
-        enabled: String(r[3] || '是').trim() !== '否'
+        row: r,
+        order: r[orderCol] !== '' && isFinite(order) ? order : 1000 + i,
+        enabled: String(r[enabledCol] || '是').trim() !== '否'
       };
     })
-    .filter(function (m) { return m.name && m.enabled; })
+    .filter(function (x) { return String(x.row[0] || '').trim() && x.enabled; })
     .sort(function (a, b) { return a.order - b.order; })
-    .map(function (m) { return { name: m.name, unit: m.unit }; });
+    .map(function (x) { return x.row; });
 }
 
 function readIds_(sheet) {
@@ -219,7 +257,7 @@ function toDateText_(v) {
 }
 
 function plainText_(v) {
-  const s = String(v || '');
+  const s = String(v === null || v === undefined ? '' : v);
   return s.charAt(0) === "'" ? s.slice(1) : s;
 }
 
